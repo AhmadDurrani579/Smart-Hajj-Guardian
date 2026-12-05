@@ -10,7 +10,7 @@ from app.schemas.group_message import (
     MessageHistoryRequest,
     GroupMessageResponse,
 )
-
+from app.services.group_access import require_active_group
 
 class GroupMessageService:
 
@@ -32,6 +32,7 @@ class GroupMessageService:
 
         return member
 
+
     def send_message(
         self,
         group_id: int,
@@ -39,9 +40,21 @@ class GroupMessageService:
         data: MessageSendRequest,
     ) -> GroupMessageResponse:
 
-        self._require_active_member(group_id, user_id)
-
         try:
+            # 1. Check whether the group is active.
+            # Raises 403 GROUP_INACTIVE if deactivated.
+            require_active_group(
+                self.db,
+                group_id,
+            )
+
+            # 2. Verify the user is an active group member.
+            self._require_active_member(
+                group_id,
+                user_id,
+            )
+
+            # 3. Save the message.
             message = self.repository.create_message(
                 group_id=group_id,
                 sender_id=user_id,
@@ -51,8 +64,10 @@ class GroupMessageService:
 
             message_id = message.id
 
+            # 4. Commit the message to PostgreSQL.
             self.db.commit()
 
+            # 5. Retrieve the saved message.
             saved_message = self.repository.get_message_by_id(
                 message_id
             )
@@ -64,9 +79,10 @@ class GroupMessageService:
                 saved_message
             )
 
-        except SQLAlchemyError:
+        except Exception:
             self.db.rollback()
             raise
+
 
     def get_history(
         self,

@@ -14,13 +14,14 @@ from app.schemas.member_location import (
     LocationUpdateRequest,
     MemberLocationResponse,
 )
-
+from app.services.group_access import require_active_group
 
 class MemberLocationService:
 
     def __init__(self, db: Session):
         self.db = db
         self.repository = MemberLocationRepository(db)
+
 
     def _get_locked_membership(
         self,
@@ -47,6 +48,7 @@ class MemberLocationService:
 
         return membership
 
+
     def update_sharing(
         self,
         user_id: int,
@@ -55,11 +57,21 @@ class MemberLocationService:
     ) -> LocationSharingResponse:
 
         try:
+            # 1. Only require an active group when enabling sharing.
+            # Disabling sharing remains allowed for inactive groups.
+            if data.enabled:
+                require_active_group(
+                    self.db,
+                    group_id,
+                )
+
+            # 2. Verify active membership and lock the member row.
             membership = self._get_locked_membership(
                 user_id=user_id,
                 group_id=group_id,
             )
 
+            # 3. Update location-sharing consent.
             self.repository.set_location_sharing(
                 membership=membership,
                 enabled=data.enabled,
@@ -78,6 +90,7 @@ class MemberLocationService:
             self.db.rollback()
             raise
 
+
     def update_location(
         self,
         user_id: int,
@@ -86,11 +99,19 @@ class MemberLocationService:
     ) -> MemberLocationResponse:
 
         try:
+            # 1. Block GPS uploads when the group is inactive.
+            require_active_group(
+                self.db,
+                group_id,
+            )
+
+            # 2. Verify active membership.
             membership = self._get_locked_membership(
                 user_id=user_id,
                 group_id=group_id,
             )
 
+            # 3. GPS uploads require location-sharing consent.
             if not membership.location_sharing_enabled:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
@@ -100,6 +121,7 @@ class MemberLocationService:
                     ),
                 )
 
+            # 4. Save the latest GPS location.
             location = self.repository.upsert_location(
                 group_member_id=membership.id,
                 latitude=data.latitude,

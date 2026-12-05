@@ -1,19 +1,21 @@
 
-from fastapi import APIRouter, Depends
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_current_user
+from app.core.guidance_dependencies import require_paid_guidance
 from app.db.session import get_db
-from app.models.user import User
+
 from app.schemas.guidance import (
     JourneyType,
     GuidanceResponse,
     GuidanceStepResponse,
     GuidanceSourceResponse,
 )
+
 from app.services.guidance_service import GuidanceService
-from typing import Literal
-from fastapi import HTTPException, Query
 
 
 router = APIRouter(
@@ -22,6 +24,10 @@ router = APIRouter(
     dependencies=[Depends(get_current_user)],
 )
 
+
+# ----------------------------------------------------
+# 1. Guidance catalogue (FREE)
+# ----------------------------------------------------
 
 @router.get(
     "",
@@ -32,34 +38,41 @@ def get_all_guidance(
     db: Session = Depends(get_db),
 ):
     """
-    Retrieve available Hajj and Umrah guidance.
-    Optionally filter by journey type.
+    List available Hajj and Umrah guidance.
+    Accessible to all authenticated users.
     """
     service = GuidanceService(db)
-
     return service.get_all_guidance(journey_type)
 
+
+# ----------------------------------------------------
+# 2. Guidance details (PAID)
+# ----------------------------------------------------
 
 @router.get(
     "/{guidance_id}",
     response_model=GuidanceResponse,
+    dependencies=[Depends(require_paid_guidance)],
 )
 def get_guidance(
     guidance_id: int,
     db: Session = Depends(get_db),
 ):
     """
-    Retrieve a specific active guidance record.
+    Requires an active paid guidance entitlement.
     """
     service = GuidanceService(db)
-
     return service.get_guidance_by_id(guidance_id)
 
 
+# ----------------------------------------------------
+# 3. Guidance steps (PAID)
+# ----------------------------------------------------
 
 @router.get(
     "/{guidance_id}/steps",
     response_model=list[GuidanceStepResponse],
+    dependencies=[Depends(require_paid_guidance)],
 )
 def get_guidance_steps(
     guidance_id: int,
@@ -69,6 +82,10 @@ def get_guidance_steps(
     ),
     db: Session = Depends(get_db),
 ):
+    """
+    Requires payment.
+    Supports English and Urdu.
+    """
     service = GuidanceService(db)
 
     return service.get_localized_guidance_steps(
@@ -76,9 +93,15 @@ def get_guidance_steps(
         language=language,
     )
 
+
+# ----------------------------------------------------
+# 4. Guidance religious sources (PAID)
+# ----------------------------------------------------
+
 @router.get(
     "/{guidance_id}/steps/{step_id}/sources",
     response_model=list[GuidanceSourceResponse],
+    dependencies=[Depends(require_paid_guidance)],
 )
 def get_guidance_step_sources(
     guidance_id: int,
@@ -86,8 +109,7 @@ def get_guidance_step_sources(
     db: Session = Depends(get_db),
 ):
     """
-    Retrieve religious references linked to a guidance step.
+    Requires payment to access religious references.
     """
     service = GuidanceService(db)
-
     return service.get_step_sources(guidance_id, step_id)

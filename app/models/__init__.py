@@ -1,0 +1,1 @@
+from app.models.member_location import MemberLocation

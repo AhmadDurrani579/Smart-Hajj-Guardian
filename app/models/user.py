@@ -73,3 +73,10 @@ class User(Base):
         server_default=func.now(),
         onupdate=func.now(),
     )
+
+    role: Mapped[str] = mapped_column(
+        String(30),
+        nullable=False,
+        default="PILGRIM",
+        server_default="PILGRIM",
+    )

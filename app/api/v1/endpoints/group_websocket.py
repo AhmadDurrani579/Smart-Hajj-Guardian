@@ -4,7 +4,7 @@ import json
 import logging
 
 import jwt
-
+from sqlalchemy import text
 from fastapi import (
     APIRouter,
     HTTPException,
@@ -64,19 +64,59 @@ def authenticate_token(token: str) -> int | None:
         return None
 
 
+
 def check_membership(group_id: int, user_id: int) -> bool:
     with SessionLocal() as db:
-        service = GroupMessageService(db)
+        result = db.execute(
+            text("""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM group_members gm
+                    JOIN chat_groups cg
+                      ON cg.id = gm.group_id
+                    JOIN users u
+                      ON u.id = gm.user_id
+                    WHERE gm.group_id = :group_id
+                      AND gm.user_id = :user_id
+                      AND gm.is_active = TRUE
+                      AND cg.is_active = TRUE
+                      AND u.account_status = 'ACTIVE'
+                )
+            """),
+            {
+                "group_id": group_id,
+                "user_id": user_id,
+            },
+        ).scalar_one()
 
-        return (
-            service.repository.get_active_membership(
-                group_id=group_id,
-                user_id=user_id,
-            )
-            is not None
+        return bool(result)
+
+def check_member_account(
+    group_id: int,
+    user_id: int,
+) -> bool:
+    with SessionLocal() as db:
+        return bool(
+            db.execute(
+                text("""
+                    SELECT EXISTS (
+                        SELECT 1
+                        FROM group_members gm
+                        JOIN users u
+                          ON u.id = gm.user_id
+                        WHERE gm.group_id = :group_id
+                          AND gm.user_id = :user_id
+                          AND gm.is_active = TRUE
+                          AND u.account_status = 'ACTIVE'
+                    )
+                """),
+                {
+                    "group_id": group_id,
+                    "user_id": user_id,
+                },
+            ).scalar_one()
         )
-
-
+    
 geofence_logger = logging.getLogger(__name__)
 
 # Local authenticated WebSocket registry.
@@ -111,12 +151,24 @@ def unregister_geofence_connection(
         geofence_connections.pop(group_id, None)
 
 
+
 def evaluate_geofence_sync(
     group_id: int,
-) -> tuple[int, list[dict]]:
-    # Database sessions are created inside the
-    # worker thread that uses them.
+) -> tuple[int | None, list[dict]]:
+
     with SessionLocal() as db:
+        group_active = db.execute(
+            text("""
+                SELECT is_active
+                FROM chat_groups
+                WHERE id = :group_id
+            """),
+            {"group_id": group_id},
+        ).scalar_one_or_none()
+
+        if group_active is not True:
+            return None, []
+
         return GeofenceService(db).evaluate_group(
             group_id
         )
@@ -292,6 +344,7 @@ async def group_chat_websocket(
         })
 
         while True:
+
             raw_message = await websocket.receive_text()
 
             try:
@@ -317,13 +370,32 @@ async def group_chat_websocket(
                     )
                     break
 
-                if not check_membership(group_id, user_id):
+                # Permit users to disable GPS sharing even
+                # when their group has been deactivated.
+                disable_sharing = (
+                    event_type == "SET_LOCATION_SHARING"
+                    and data.get("enabled") is False
+                )
+
+                if disable_sharing:
+                    authorized = await asyncio.to_thread(
+                        check_member_account,
+                        group_id,
+                        user_id,
+                    )
+                else:
+                    authorized = await asyncio.to_thread(
+                        check_membership,
+                        group_id,
+                        user_id,
+                    )
+
+                if not authorized:
                     await websocket.close(
                         code=1008,
-                        reason="Group membership no longer active",
+                        reason="GROUP_INACTIVE_OR_ACCESS_REVOKED",
                     )
-                    break
-
+                    break              
                 # ===================================
                 # EXISTING GROUP CHAT
                 # ===================================
@@ -360,11 +432,18 @@ async def group_chat_websocket(
                     )
 
                     # Send Firebase notification to other group members
-                    await asyncio.to_thread(
-                        FirebaseNotificationService.notify_group_message,
-                        group_id=group_id,
-                        sender_user_id=user_id,
-                    )
+
+                    try:
+                        await asyncio.to_thread(
+                            FirebaseNotificationService.notify_group_message,
+                            group_id=group_id,
+                            sender_user_id=user_id,
+                        )
+                    except Exception:
+                        logger.exception(
+                            "FCM group notification failed for group %s",
+                            group_id,
+                        )
 
                 elif event_type == "GET_HISTORY":
                     request = MessageHistoryRequest.model_validate(

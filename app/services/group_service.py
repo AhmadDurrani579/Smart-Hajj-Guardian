@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.repositories.group_repository import GroupRepository
 from app.schemas.group import GroupCreateRequest
-
+from app.services.group_access import require_active_group
 
 class GroupService:
 

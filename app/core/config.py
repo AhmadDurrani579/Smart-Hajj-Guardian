@@ -24,6 +24,21 @@ class Settings(BaseSettings):
     GEMINI_MODEL: str = "gemini-flash-lite-latest"
     ALLOW_UNVERIFIED_DEV_GUIDANCE: bool = False
     FIREBASE_SERVICE_ACCOUNT_JSON_BASE64: str = ""
+    VAULTSPAY_CLIENT_ID: str = ""
+    VAULTSPAY_CLIENT_SECRET: str = ""
+    VAULTSPAY_BASE_URL: str = (
+        "https://testapi.vaultspay.com/public/external/v1"
+    )
+    VAULTSPAY_BASE_URL: str = (
+        "https://testapi.vaultspay.com/public/external/v1"
+    )
+
+    VAULTSPAY_CALLBACK_URL: str = (
+        "https://smart-hajj-guardian-sx3d.vercel.app/api/v1/payments/callback"
+    )
+    GUIDANCE_PRODUCT_ID: str = "hajj_umrah_guidance"
+    GUIDANCE_PRICE: str = "100.00"
+    GUIDANCE_CURRENCY: str = "AED"    
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
