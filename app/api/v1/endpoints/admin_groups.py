@@ -43,8 +43,8 @@ def list_admin_groups(
     }
 
     where_sql = """
-        WHERE (:search IS NULL
-               OR cg.group_name ILIKE :search)
+        WHERE (CAST(:search AS TEXT) IS NULL
+               OR cg.group_name ILIKE CAST(:search AS TEXT))
           AND (
                :status = 'all'
                OR (:status = 'active' AND cg.is_active = TRUE)
