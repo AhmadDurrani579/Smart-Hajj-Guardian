@@ -12,6 +12,8 @@ from app.api.v1.endpoints import (
     admin_users,
     admin_groups,
     guidance_payment,
+    admin_guidance_access,
+    guidance_access,
 )
 api_router = APIRouter()
 
@@ -24,7 +26,9 @@ api_router.include_router(guidance.router)
 api_router.include_router(admin_auth.router)
 api_router.include_router(admin_users.router)
 api_router.include_router(admin_groups.router)
-api_router.include_router(guidance_payment.router)
+#api_router.include_router(guidance_payment.router)
+api_router.include_router(admin_guidance_access.router)
+api_router.include_router(guidance_access.router)
 api_router.include_router(
     groups.router,
     prefix="/groups",
