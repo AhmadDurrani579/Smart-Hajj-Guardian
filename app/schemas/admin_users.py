@@ -1,7 +1,6 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel, Field
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -10,6 +9,7 @@ class AdminUserListItem(BaseModel):
     name: str
     email: str
     is_active: bool
+    is_paid: bool = False  # NEW
     registered_at: datetime
 
 
@@ -18,6 +18,7 @@ class AdminUserListResponse(BaseModel):
     total: int
     page: int = Field(ge=1)
     page_size: int = Field(ge=1, le=100)
+
 
 class AdminUserStatusRequest(BaseModel):
     is_active: bool

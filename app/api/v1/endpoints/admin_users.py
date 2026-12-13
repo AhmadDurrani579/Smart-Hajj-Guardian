@@ -1,24 +1,22 @@
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func, or_, select
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.core.admin_dependencies import get_current_admin
+from app.core.config import get_settings
 from app.db.session import get_db
 from app.models.user import User
+
 from app.schemas.admin_users import (
     AdminUserListItem,
     AdminUserListResponse,
-)
-from fastapi import HTTPException
-from sqlalchemy import text
-
-from app.schemas.admin_users import (
     AdminUserStatusRequest,
     AdminUserStatusResponse,
 )
+
 
 router = APIRouter(
     prefix="/admin/users",
@@ -26,6 +24,10 @@ router = APIRouter(
     dependencies=[Depends(get_current_admin)],
 )
 
+
+# ----------------------------------------------------
+# 1. List users with payment status
+# ----------------------------------------------------
 
 @router.get(
     "",
@@ -38,13 +40,6 @@ def list_users(
     page_size: int = Query(default=10, ge=1, le=100),
     db: Session = Depends(get_db),
 ):
-    """
-    List users for the admin dashboard.
-
-    Supports search, status filtering and pagination.
-    Only authenticated platform admins can access it.
-    """
-
     filters = []
 
     if search and search.strip():
@@ -78,12 +73,38 @@ def list_users(
         .limit(page_size)
     ).all()
 
+    # Fetch payment status for all users on this page
+    # in one database query.
+    user_ids = [user.id for user in users]
+
+    paid_user_ids = set()
+
+    if user_ids:
+        settings = get_settings()
+
+        rows = db.execute(
+            text("""
+                SELECT user_id
+                FROM guidance_entitlements
+                WHERE user_id = ANY(:user_ids)
+                  AND product_id = :product_id
+                  AND is_active = TRUE
+            """),
+            {
+                "user_ids": user_ids,
+                "product_id": settings.GUIDANCE_PRODUCT_ID,
+            },
+        ).scalars().all()
+
+        paid_user_ids = set(rows)
+
     items = [
         AdminUserListItem(
             id=user.id,
             name=user.full_name,
             email=user.email,
             is_active=user.account_status == "ACTIVE",
+            is_paid=user.id in paid_user_ids,
             registered_at=user.created_at,
         )
         for user in users
@@ -96,6 +117,10 @@ def list_users(
         page_size=page_size,
     )
 
+
+# ----------------------------------------------------
+# 2. Change account status (existing functionality)
+# ----------------------------------------------------
 
 @router.patch(
     "/{user_id}/status",
@@ -128,7 +153,6 @@ def change_user_status(
 
         old_is_active = user.account_status == "ACTIVE"
 
-        # No change: do not create a duplicate audit record.
         if old_is_active == payload.is_active:
             return AdminUserStatusResponse(
                 id=user.id,
@@ -188,6 +212,10 @@ def change_user_status(
         raise
 
 
+# ----------------------------------------------------
+# 3. User details with payment status
+# ----------------------------------------------------
+
 @router.get("/{user_id}")
 def get_admin_user_details(
     user_id: int,
@@ -218,11 +246,30 @@ def get_admin_user_details(
         {"user_id": user_id},
     ).mappings().first()
 
+    settings = get_settings()
+
+    is_paid = db.execute(
+        text("""
+            SELECT EXISTS (
+                SELECT 1
+                FROM guidance_entitlements
+                WHERE user_id = :user_id
+                  AND product_id = :product_id
+                  AND is_active = TRUE
+            )
+        """),
+        {
+            "user_id": user_id,
+            "product_id": settings.GUIDANCE_PRODUCT_ID,
+        },
+    ).scalar()
+
     return {
         "id": user.id,
         "name": user.full_name,
         "email": user.email,
         "is_active": user.account_status == "ACTIVE",
+        "is_paid": bool(is_paid),
         "registered_at": user.created_at,
         "current_group": dict(group) if group else None,
     }
